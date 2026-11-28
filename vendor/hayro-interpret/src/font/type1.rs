@@ -37,8 +37,9 @@ impl Type1Font {
 
         let fallback = || {
             // TODO: Actually use fallback fonts
-            let fallback_query = FallbackFontQuery::new(dict);
+            let mut fallback_query = FallbackFontQuery::new(dict);
             let standard_font = fallback_query.pick_standard_font();
+            fallback_query.stand_in = Some(standard_font);
 
             warn!(
                 "unable to load font {}, falling back to {}",

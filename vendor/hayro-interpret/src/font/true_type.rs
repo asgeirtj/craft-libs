@@ -56,8 +56,9 @@ impl TrueTypeFont {
         }
 
         let fallback = || {
-            let fallback_query = FallbackFontQuery::new(dict);
+            let mut fallback_query = FallbackFontQuery::new(dict);
             let standard_font = fallback_query.pick_standard_font();
+            fallback_query.stand_in = Some(standard_font);
 
             warn!(
                 "unable to load TrueType font {}, falling back to {}",

@@ -596,6 +596,10 @@ pub struct FallbackFontQuery {
     pub is_small_cap: bool,
     /// The character collection (registry/ordering) if this is a CID font.
     pub character_collection: Option<CharacterCollection>,
+    /// Craft patch (named fallback): the standard font a simple font is drawn with when the
+    /// resolver has no font of that name. A resolver that has none answers `None` or with this
+    /// font's data, as the default resolver does. `None` for a CID font.
+    pub stand_in: Option<StandardFont>,
 }
 
 impl FallbackFontQuery {
@@ -693,6 +697,7 @@ impl Default for FallbackFontQuery {
             is_bold: false,
             is_small_cap: false,
             character_collection: None,
+            stand_in: None,
         }
     }
 }

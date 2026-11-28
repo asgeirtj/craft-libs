@@ -7,7 +7,7 @@
 //! The named font here is the fonts-build fixture `Tiny-glyf.ttf`, whose glyph for "A" has
 //! another index than the bundled stand-in's, so which glyph is drawn tells the two apart.
 
-use craft_pdf::interpret::font::{FontData, FontQuery, Glyph};
+use craft_pdf::interpret::font::{FallbackFontQuery, FontData, FontQuery, Glyph, StandardFont};
 use craft_pdf::interpret::{
     BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask, TransformExt,
 };
@@ -96,14 +96,38 @@ fn draw(pdf: &[u8], named: Named) -> (Vec<u32>, Vec<String>) {
         }),
         ..InterpreterSettings::default()
     };
+    let drawn = interpret(pdf, settings);
+    let asked = asked.lock().unwrap().clone();
+    (drawn, asked)
+}
+
+/// The glyphs drawn for `pdf`'s page with `settings`.
+fn interpret(pdf: &[u8], settings: InterpreterSettings) -> Vec<u32> {
     let pdf = craft_pdf::open_slice(pdf, None).unwrap();
     let page = &pdf.pages()[0];
     let cache = InterpreterCache::new();
     let mut context = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, 100.0, 100.0), &cache, page.xref(), settings);
     let mut device = Glyphs::default();
     craft_pdf::interpret_page(page, &mut context, &mut device).unwrap();
-    let asked = asked.lock().unwrap().clone();
-    (device.0, asked)
+    device.0
+}
+
+/// The stand-in each query by name names, as the standard font's PostScript name.
+fn stand_ins(pdf: &[u8]) -> Vec<&'static str> {
+    let standard = InterpreterSettings::default().font_resolver;
+    let named = Arc::new(Mutex::new(Vec::new()));
+    let stand_ins = Arc::clone(&named);
+    let settings = InterpreterSettings {
+        font_resolver: Arc::new(move |query| {
+            if let FontQuery::Fallback(fallback) = query {
+                stand_ins.lock().unwrap().push(fallback.stand_in.map_or("none", |font| font.postscript_name()));
+            }
+            standard(query)
+        }),
+        ..InterpreterSettings::default()
+    };
+    interpret(pdf, settings);
+    named.lock().unwrap().clone()
 }
 
 /// The fixture's glyph for "A".
@@ -173,5 +197,72 @@ fn a_standard_font_the_resolver_lacks_is_not_asked_for_by_name() {
         let (drawn, asked) = draw(&pdf(subtype, "CenturyGothic"), Named::FixtureOnly);
         assert_eq!(asked, ["CenturyGothic"], "{subtype}: the resolver is asked for the font by name");
         assert_eq!(drawn, [fixture_a()], "{subtype}: the named font draws A");
+    }
+}
+
+/// A name that only resembles a standard font's (`Arial`, a name with `Sans`, `Serif` or `Mono`
+/// in it) is asked of the resolver by name once, and the font it answers with draws the text. A
+/// resolver without it, or with an answer that is no font program, leaves the stand-in.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_font_named_like_a_standard_font_is_asked_for_by_name() {
+    for subtype in ["TrueType", "Type1"] {
+        for name in ["Arial", "GillSans", "NotoSerif", "AndaleMono"] {
+            let page = pdf(subtype, name);
+            let (stand_in, _) = draw(&page, Named::Default);
+            assert_eq!(stand_in.len(), 1, "{subtype} {name}: the stand-in draws A");
+            for named in [Named::Fixture, Named::FixtureOnly] {
+                let (drawn, asked) = draw(&page, named);
+                assert_eq!(asked, [name], "{subtype} {name}: the resolver is asked for the font by name, once");
+                assert_eq!(drawn, [fixture_a()], "{subtype} {name}: the named font draws A");
+            }
+            for (named, which) in [(Named::Missing, "no such font"), (Named::Broken, "not a font program")] {
+                let (drawn, asked) = draw(&page, named);
+                assert_eq!(asked, [name], "{subtype} {name}, {which}: asked by name once");
+                assert_eq!(drawn, stand_in, "{subtype} {name}, {which}: the stand-in draws A");
+            }
+        }
+    }
+}
+
+/// The stand-in of such a font is the one its name gives, and the default resolver answers the
+/// query by name with it: a font named `Arial` whose descriptor sets the serif flag stays
+/// Helvetica, where the flags alone give Times.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn the_default_resolver_keeps_the_stand_in_the_name_gives() {
+    for subtype in ["TrueType", "Type1"] {
+        for (name, stand_in) in [("Arial", "Helvetica"), ("GillSans", "Helvetica"), ("NotoSerif", "Times-Roman"), ("AndaleMono", "Courier")] {
+            let page = pdf(subtype, name);
+            assert_eq!(stand_ins(&page), [stand_in], "{subtype} {name}: the query names its stand-in");
+            assert_eq!(draw(&page, Named::Default).0, draw(&pdf(subtype, stand_in), Named::Default).0, "{subtype} {name}: drawn as {stand_in}");
+        }
+        assert_eq!(
+            stand_ins(&pdf(subtype, "CenturyGothic")),
+            ["Times-Roman"],
+            "{subtype}: a name like no standard font's has the stand-in its flags give"
+        );
+    }
+
+    let standard = InterpreterSettings::default().font_resolver;
+    let query = FallbackFontQuery { is_serif: true, stand_in: Some(StandardFont::Helvetica), ..FallbackFontQuery::default() };
+    let (answer, _) = standard(&FontQuery::Fallback(query)).unwrap();
+    let (helvetica, _) = standard(&FontQuery::Standard(StandardFont::Helvetica)).unwrap();
+    let (times, _) = standard(&FontQuery::Standard(StandardFont::TimesRoman)).unwrap();
+    assert!((*answer).as_ref() == (*helvetica).as_ref(), "the default resolver answers with the stand-in the query names");
+    assert!((*answer).as_ref() != (*times).as_ref(), "and not with the one the flags give");
+}
+
+/// A name taken for the standard font itself (`TimesNewRoman`, `CourierNew`, `HelveticaNeue`) is
+/// drawn at the standard font's widths and is not asked for by name, and neither is a name with
+/// a ZapfDingbats stand-in, which is read by its built-in encoding.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_font_taken_for_a_standard_font_is_not_asked_for_by_name() {
+    for subtype in ["TrueType", "Type1"] {
+        for name in ["TimesNewRoman", "CourierNew", "HelveticaNeue", "ITCZapfDingbats"] {
+            let (_, asked) = draw(&pdf(subtype, name), Named::Fixture);
+            assert!(asked.is_empty(), "{subtype} {name}: asked for {asked:?}");
+        }
     }
 }

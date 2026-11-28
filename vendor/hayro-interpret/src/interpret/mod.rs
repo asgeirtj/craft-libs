@@ -164,7 +164,14 @@ impl Default for InterpreterSettings {
             #[cfg(feature = "embed-fonts")]
             font_resolver: Arc::new(|query| match query {
                 FontQuery::Standard(s) => Some(s.get_font_data()),
-                FontQuery::Fallback(f) => Some(f.pick_standard_font().get_font_data()),
+                // Craft patch (named fallback): a simple font's stand-in is the one the
+                // interpreter names, which for a name like `Arial` comes from the name and not
+                // from the flags.
+                FontQuery::Fallback(f) => Some(
+                    f.stand_in
+                        .unwrap_or_else(|| f.pick_standard_font())
+                        .get_font_data(),
+                ),
             }),
             #[cfg(feature = "embed-cmaps")]
             cmap_resolver: Arc::new(hayro_cmap::load_embedded),

@@ -95,7 +95,14 @@ called from `font/true_type.rs` and `font/type1.rs`). A resolver that knows the 
 on the machine can answer with the font the document names. The default resolver answers with
 the same stand-in as before, and an answer that is no font program is passed over for the
 stand-in, so nothing changes without such a resolver. Fonts that are a standard font by name
-are not asked for by name. Tests: `crates/pdf/tests/interpretation/named_fallback.rs`.
+are not asked for by name. A name that only resembles a standard font's (`Arial`, or one with
+`Sans`, `Serif` or `Mono` in it, such as `GillSans`) is asked for by name too
+(`StandardKind::new`). Its stand-in comes from the name and not from the flags, so the query
+carries it in the added field `FallbackFontQuery::stand_in`, and the default resolver answers
+with that font. A name taken for the standard font itself (`TimesNewRoman`, `CourierNew`,
+`HelveticaNeue`) is drawn at the standard font's widths instead of the PDF's and is not asked
+for, and neither is a name with a Symbol or ZapfDingbats stand-in.
+Tests: `crates/pdf/tests/interpretation/named_fallback.rs`.
 
 A craft-libs patch, labeled `Craft patch (CMYK masks)` in code comments,
 takes a luminosity soft mask whose group is DeviceCMYK from the group's inks: ISO 32000-2

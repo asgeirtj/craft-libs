@@ -398,7 +398,20 @@ impl StandardKind {
     pub(crate) fn new(dict: &Dict<'_>, resolver: &FontResolverFn) -> Option<Self> {
         let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
         let (font, exact) = select_standard_font(dict, &descriptor)?;
-        Self::new_with_standard(dict, font, !exact, resolver)
+        // Craft patch (named fallback): a name that only resembles a standard font's (`Arial`,
+        // `GillSans`, `NotoSerif`, `AndaleMono`) is asked of the resolver by name, with the
+        // stand-in the name gives as `stand_in`. Such a font is drawn at its `/Widths` either
+        // way (`fallback`), so the default resolver, which answers with `stand_in`, draws it as
+        // before. A name taken for the standard font itself (`exact`: `TimesNewRoman`,
+        // `CourierNew`) is drawn at the standard font's widths and is not asked for by name,
+        // and neither is a Symbol or ZapfDingbats stand-in, which is read by its built-in
+        // encoding.
+        let query = (!exact && !matches!(font, StandardFont::Symbol | StandardFont::ZapfDingBats))
+            .then(|| FallbackFontQuery {
+                stand_in: Some(font),
+                ..FallbackFontQuery::new(dict)
+            });
+        Self::build(dict, font, !exact, query.as_ref(), resolver)
     }
 
     pub(crate) fn new_with_standard(
@@ -427,6 +440,20 @@ impl StandardKind {
         resolver: &FontResolverFn,
     ) -> Option<Self> {
         let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
+        let query = query.filter(|_| select_standard_font(dict, &descriptor).is_none());
+        Self::build(dict, base_font, fallback, query, resolver)
+    }
+
+    /// The font drawn with the resolver's answer to `query` if it has one, else with the
+    /// standard font `base_font`.
+    fn build(
+        dict: &Dict<'_>,
+        base_font: StandardFont,
+        fallback: bool,
+        query: Option<&FallbackFontQuery>,
+        resolver: &FontResolverFn,
+    ) -> Option<Self> {
+        let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
         let (widths, missing_width) = read_widths(dict, &descriptor)?;
 
         let (mut encoding, encoding_map) = read_encoding(dict);
@@ -437,7 +464,6 @@ impl StandardKind {
         }
 
         let named = query
-            .filter(|_| select_standard_font(dict, &descriptor).is_none())
             .and_then(|query| resolver(&FontQuery::Fallback(query.clone())))
             .and_then(|(blob, index)| StandardFontBlob::from_data(blob, index));
         let base_font_blob = match named {
